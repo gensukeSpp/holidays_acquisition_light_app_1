@@ -1,6 +1,13 @@
-"""データベース接続（SQLAlchemy エンジン / セッション）。
+"""データベース接続（SQLAlchemy エンジン / セッション / 宣言的 Base）。"""
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-次フェーズで実装:
-- MySQL 接続（pymysql ドライバ、pydantic-settings で接続設定）
-- 永続化テーブルは staff_info と contract_type_log の 2 つのみ（AGENTS.md セクション5）
-"""
+from app.config import settings
+
+engine = create_engine(settings.sqlalchemy_database_uri, echo=False)
+
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+class Base(DeclarativeBase):
+    """全モデルの宣言的基底クラス。"""
