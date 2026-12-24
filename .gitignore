@@ -17,3 +17,7 @@ holidays_acquisition_table.md
 
 # Added by code-review-graph
 .code-review-graph/
+
+# Local environment variables (manual, never commit)
+.env
+*.env
