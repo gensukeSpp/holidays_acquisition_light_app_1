@@ -12,3 +12,8 @@ wheels/
 .serena
 logs/
 .python-version
+uv.lock
+holidays_acquisition_table.md
+
+# Added by code-review-graph
+.code-review-graph/
