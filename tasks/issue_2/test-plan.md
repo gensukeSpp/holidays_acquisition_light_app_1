@@ -29,7 +29,7 @@ Expected: `.env` が存在（無ければ実DB検証はブロック。corder は
 
 Expected: 成功（INFO ログに migration 適用が表示される）。
 
-**Step 3:** テーブルが**ちょうど 2 つ**であることと構造を確認（MySQL へ接続して inspect）。
+**Step 3:** 事業テーブルが**ちょうど 2 つ**であることと構造を確認（`alembic_version` は Alembic の管理テーブルで対象外のため除く。`alembic upgrade head` 実行後には常に存在する）。
 
 ```bash
 .venv/bin/python - <<'PY'
@@ -37,21 +37,25 @@ from sqlalchemy import inspect
 from app.database import engine
 
 insp = inspect(engine)
-names = insp.get_table_names()
-print("tables:", sorted(names))
-assert sorted(names) == ["contract_type_log", "staff_info"], names
-for name in names:
+all_names = set(insp.get_table_names())
+business = sorted(all_names - {"alembic_version"})
+print("all tables:", sorted(all_names))
+print("business tables:", business)
+assert business == ["contract_type_log", "staff_info"], business
+for name in business:
     cols = insp.get_columns(name)
-    print(name, [(c["name"], c["type"].__class__.__name__, c["nullable"], c["primary_key"]) for c in cols])
-print("fks:", insp.get_foreign_keys("contract_type_log"))
+    print(name, [(c["name"], c["type"].__class__.__name__, c["nullable"]) for c in cols])
+    print(name, "pk:", insp.get_pk_constraint(name)["constrained_columns"])
+print("fks:", [(f["constrained_columns"], f["referred_table"], f["referred_columns"]) for f in insp.get_foreign_keys("contract_type_log")])
+print("VERIFY_OK")
 PY
 ```
 
 Expected:
-- `tables: ['contract_type_log', 'staff_info']`
-- `staff_info`: `[('staff_id', 'Integer', False, True), ('start_day', 'Date', False, False)]`
-- `contract_type_log`: `id`(PK Integer)、`staff_id`(Integer, nullable=False → FK)、`contract_type`(String, False)、`changed_day`(Date, False)
-- `fks` の `referred_table` が `staff_info`、`constrained_columns` が `['staff_id']`
+- `business tables: ['contract_type_log', 'staff_info']`（`alembic_version` を除いて 2 つのみ）
+- `staff_info`: `staff_id`(INTEGER PK)/`start_day`(DATE)、pk `['staff_id']`
+- `contract_type_log`: `id`(INTEGER PK)/`staff_id`(INTEGER)/`contract_type`(VARCHAR)/`changed_day`(DATE)、pk `['id']`
+- `fks`: `[(['staff_id'], 'staff_info', ['staff_id'])]`
 
 **Step 4:** ダウングレードで破棄できることを確認。
 
