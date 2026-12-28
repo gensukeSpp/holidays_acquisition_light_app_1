@@ -22,3 +22,4 @@ holidays_acquisition_table.md
 # Local environment variables (manual, never commit)
 .env
 *.env
+
