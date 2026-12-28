@@ -14,6 +14,7 @@ logs/
 .python-version
 uv.lock
 holidays_acquisition_table.md
+.pytest_cache/
 
 # Added by code-review-graph
 .code-review-graph/
