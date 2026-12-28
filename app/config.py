@@ -4,6 +4,7 @@ from pathlib import Path
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 # .env は cwd ではなくプロジェクトルート（app/ の親ディレクトリ）基準で解決する。
 # サブディレクトリから pytest / alembic を起動しても同じ .env が読まれるようにするため。
@@ -38,13 +39,18 @@ class Settings(BaseSettings):
 
     @property
     def sqlalchemy_database_uri(self) -> str:
-        return "mysql+pymysql://{user}:{password}@{host}:{port}/{name}?charset=utf8".format(
-            user=self.db_user,
+        # P1-1: 文字列フォーマットだとパスワード内の @ / # / ? : 等在予約文字が
+        # URL 区切りとして誤認され、% は Alembic の ConfigParser 補間で落ちる。
+        # SQLAlchemy の URL API でコンポーネント単位にエンコードしてから描画する。
+        return URL.create(
+            drivername="mysql+pymysql",
+            username=self.db_user,
             password=self.db_password,
             host=self.db_host,
             port=self.db_port,
-            name=self.db_name,
-        )
+            database=self.db_name,
+            query={"charset": "utf8"},
+        ).render_as_string(hide_password=False)
 
 
 settings = Settings()

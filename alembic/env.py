@@ -12,8 +12,12 @@ from app.models import Base  # noqa: F401  (autogenerate 用に import を残す
 # access to the values within the .ini file in use.
 config = context.config
 
-# 本 app の DB 設定（.env / pydantic-settings）で .ini のプレースホルダを上書きする
-config.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_uri)
+# 本 app の DB 設定（.env / pydantic-settings）で .ini のプレースホルダを上書きする。
+# P1-1: ConfigParser は % を補間エスケープとして解釈するため、リテラル % を %% に
+# 置き換えてから渡す（get_main_option 取得時に元の % に戻る）。
+config.set_main_option(
+    "sqlalchemy.url", settings.sqlalchemy_database_uri.replace("%", "%%")
+)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

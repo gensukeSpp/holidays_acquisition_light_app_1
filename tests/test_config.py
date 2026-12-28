@@ -88,3 +88,57 @@ def test_empty_db_password_is_rejected(monkeypatch):
     with pytest.raises(ValidationError) as exc_info:
         Settings(_env_file=None)
     assert "DB_PASSWORD" in str(exc_info.value)
+
+
+def test_special_character_password_uri_roundtrip(monkeypatch):
+    """P1-1 回帰: @ / # % ? : を含むパスワードでも host / database が誤認されないこと。"""
+    from sqlalchemy.engine import make_url
+
+    pw = "p@ss/w#rd%1?x:y"
+    monkeypatch.setenv("DB_USER", "user1")
+    monkeypatch.setenv("DB_PASSWORD", pw)
+    monkeypatch.setenv("DB_HOST", "db.example.com")
+    monkeypatch.setenv("DB_PORT", "4406")
+    monkeypatch.setenv("DB_NAME", "holidays_acquisition")
+    s = Settings(_env_file=None)
+
+    url = make_url(s.sqlalchemy_database_uri)
+    assert url.drivername == "mysql+pymysql"
+    assert url.username == "user1"
+    assert url.password == pw
+    assert url.host == "db.example.com"
+    assert url.port == 4406
+    assert url.database == "holidays_acquisition"
+    assert url.query["charset"] == "utf8"
+
+
+def test_percent_password_survives_rendered_uri_escape(monkeypatch):
+    """P1-1 回帰: %1 を含むパスワードのレンダリング済み URI に余分な % がないこと。"""
+    pw = "p@ss/w#rd%1?x:y"
+    monkeypatch.setenv("DB_PASSWORD", pw)
+    s = Settings(_env_file=None)
+    uri = s.sqlalchemy_database_uri
+    # SQLAlchemy がエンコードした %XX エスケープ以外はリテラル % が残らないこと
+    body = uri.split("://", 1)[1].rsplit("@", 1)[0]
+    import re
+
+    bare = [m.start() for m in re.finditer(r"%(?!%|[0-9A-Fa-f]{2})", body)]
+    assert bare == []
+
+
+def test_alembic_config_percent_escape_roundtrip(monkeypatch):
+    """P1-1 回帰: %% エスケープした URI を Alembic Config に渡しても往復で元に戻る。"""
+    from alembic.config import Config
+
+    pw = "p@ss/w#rd%1?x:y"
+    monkeypatch.setenv("DB_PASSWORD", pw)
+    s = Settings(_env_file=None)
+    uri = s.sqlalchemy_database_uri
+
+    cfg = Config()
+    cfg.set_main_option("sqlalchemy.url", uri.replace("%", "%%"))
+    assert cfg.get_main_option("sqlalchemy.url") == uri
+
+    # 対照: エスケープなしだと ConfigParser 補間で ValueError（旧実装の不具合）
+    with pytest.raises(ValueError):
+        Config().set_main_option("sqlalchemy.url", uri)
