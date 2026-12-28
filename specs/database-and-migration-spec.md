@@ -1,0 +1,136 @@
+# データベース・マイグレーション実装仕様（database-and-migration-spec）
+
+- **対応 Issue:** [#2 【DB】staff_info / contract_type_log テーブル実装と Alembic マイグレーション](https://github.com/gensukeSpp/holidays_acquisition_light_app_1/issues/2)
+- **実装済み:** 2026-12-24（ブランチ `feature/db-table-and-migration/2`、コミット f66eda3 / 5d122a6 / 348cbdd / d8f8122 / 0b1d6be / db41588 / 2c8bacb）
+- **正本:** `requirements.md` セクション4（データモデル）、`AGENTS.md`（リポジトリ規約）
+- **設計・実装手順:** `tasks/issue_2/implementation-plan.md` / `implementation-tasks.md` / `test-plan.md`
+- **リリース方針:** `specs/versions/v0.2.0-db-connection-and-migration.md`
+
+## 1. 目的・スコープ
+
+年休付与計算アプリで永続化する 2 テーブル（`staff_info` / `contract_type_log`）を
+SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マイグレーションで
+テーブル作成・破棄を可能にする（`requirements.md` セクション4 準拠）。
+
+スコープ外（次フェーズ）: 年休計算ロジック（domain）、UI（htmx 一覧・登録フォーム）、
+`paid_holidays_log` 等の将来テーブル。繰り越し・残日数計算も非対象。
+
+## 2. DB 接続設定（`app/config.py`）
+
+- 接続情報は **`.env`（手動用意・git 管理外）** から読み込む。実値をリポジトリへコミットしない。
+- pydantic-settings の `Settings`（`env_file=".env", extra="ignore"`）で管理。環境変数は
+  大文字小文字を区別せずマッチするため `.env` の `DB_USER` 等がフィールドへ入る。
+- 接続 URI（`.format` のプレースホルダ形式。ユーザー指定どおり）:
+
+  `mysql+pymysql://{user}:{password}@{host}:{port}/{name}?charset=utf8`
+
+  - 各値は `.env`（または環境変数）の `DB_USER` / `DB_PASSWORD` / `DB_HOST` / `DB_PORT` / `DB_NAME` から供給。
+    デフォルト: `root` / 空 / `127.0.0.1` / `3306` / `holidays_acquisition`。
+- `.env` の推奨内容（ルート直下 `.env.example` の実値なし版をコピー）:
+
+  ```
+  DB_USER=root
+  DB_PASSWORD=your_password
+  DB_HOST=127.0.0.1
+  DB_PORT=3306
+  DB_NAME=holidays_acquisition
+  ```
+
+- `app/config.py` はモジュールロード時に `settings = Settings()` を生成し、
+  `settings.sqlalchemy_database_uri` プロパティで URI を提供する。
+
+## 3. データベース基底（`app/database.py`）
+
+- `create_engine(settings.sqlalchemy_database_uri, echo=False)` でエンジンを生成。
+- `SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)`。
+- `class Base(DeclarativeBase)` — 全モデルの宣言的基底クラス。
+
+## 4. モデル（`app/models.py`）
+
+`requirements.md` セクション4 どおり **2 テーブルのみ**。旧 `app/app.past/` のモデル
+（`db.session` / `Attendance` / `StaffJobContract` 等）は流用しない。
+
+### `staff_info`
+| カラム | 型 | 制約 |
+| :--- | :--- | :--- |
+| `staff_id` | Integer | PK |
+| `start_day` | Date | NOT NULL |
+
+### `contract_type_log`
+| カラム | 型 | 制約 |
+| :--- | :--- | :--- |
+| `id` | Integer | PK（サロゲートキー） |
+| `staff_id` | Integer | FK（`staff_info.staff_id`）、NOT NULL |
+| `contract_type` | String(5) | NOT NULL（例: `"8h"`, `"7h"`。数値変換はアプリ側） |
+| `changed_day` | Date | NOT NULL（初回は `staff_info.start_day` と同値） |
+
+注意点（実装どおり）:
+- 初回 `changed_day` = `start_day` の一致は **DB 制約でなくアプリ側の登録処理で担保**する。
+- `contract_type` は文字列で保存し、数値への変換はアプリ側で行う。
+- `paid_holidays_log` 等は作らない。
+
+## 5. Alembic マイグレーション
+
+- `alembic/env.py`: `target_metadata = Base.metadata` とし、
+  `config.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_uri)` で
+  `.ini` のプレースホルダを上書き（`.ini` の `sqlalchemy.url` はそのまま残す）。
+  `from app.models import Base` を import して autogenerate を可能にする。
+- 初期マイグレーション: `alembic/versions/a5496a172f55_create_staff_info_and_contract_type_log.py`
+  - `upgrade()`: `staff_info` → `contract_type_log` の順に `op.create_table`。FK は
+    `sa.ForeignKey("staff_info.staff_id")`、`nullable=False`。
+  - `downgrade()`: 逆順で `op.drop_table("contract_type_log")` → `op.drop_table("staff_info")`。
+  - 初期リビジョンのため `down_revision = None`。
+
+## 6. ファイル構成
+
+```
+app/
+├── config.py        # 新規: DB 接続 Settings（.env / pydantic-settings）
+├── database.py      # 編集: engine / SessionLocal / Base
+├── models.py        # 編集: staff_info / contract_type_log
+└── ...
+alembic/
+├── env.py           # 編集: 自前の DB 設定へ配線
+└── versions/a5496a172f55_create_staff_info_and_contract_type_log.py  # 新規
+tests/
+├── test_config.py        # 新規: URI 組み立て検証
+└── test_models_def.py    # 新規: モデル定義（カラム・型・制約）検証
+.env.example              # 新規: 接続情報の雛形（実値なし）／ .env は git 管理外
+.gitignore                # 編集: .env / *.env を追記
+```
+
+## 7. 検証基準（完了条件）と実測結果
+
+| 完了条件 | 実測結果 |
+| :--- | :--- |
+| DB 接続が `.env` + pydantic-settings で設定済み（`.env` は git 管理外） | `git check-ignore .env` → `.env`、`git status` に `.env` なし |
+| 2 モデルが定義済み | `pytest tests/test_models_def.py -q` → 3 passed |
+| Alembic マイグレーションで upgrade / downgrade が確認済み | `upgrade head` → `downgrade base` → `upgrade head` で往復成功 |
+| テーブル構造が `requirements.md` セクション4 と一致 | inspect で確認（下記） |
+| 2 テーブル以外が作られていない | 事業テーブル 2 つのみ（`alembic_version` を除く） |
+
+実接続（MySQL `127.0.0.1:3306`）での実テーブル:
+- `staff_info`: columns `staff_id`(INTEGER, NOT NULL) / `start_day`(DATE, NOT NULL)、PK `['staff_id']`
+- `contract_type_log`: columns `id`(INTEGER, NOT NULL) / `staff_id`(INTEGER, NOT NULL) /
+  `contract_type`(VARCHAR, NOT NULL) / `changed_day`(DATE, NOT NULL)、PK `['id']`、
+  FK `(['staff_id'] → staff_info.['staff_id'])`
+- `alembic upgrade head` 直後は Alembic 自身の管理テーブル `alembic_version` も存在するため、
+  「事業テーブル = 2 つ」判定はこれを含めない。
+
+単体テスト（実DB 不要）: `pytest -q` → 5 passed（config 2 + models 3）。
+
+### 再実行手順（検証の再現）
+```bash
+cd /home/nabu_dvl/workspace/acquisition_holidays/normal
+.venv/bin/python -m pytest -q                  # 単体テスト
+.venv/bin/python -m alembic upgrade head       # 適用（実DB が必要）
+.venv/bin/python -m alembic current            # a5496a172f55 (head)
+.venv/bin/python -m alembic downgrade base     # 破棄
+.venv/bin/python -m alembic upgrade head       # 再作成
+```
+
+## 8. 関連する次フェーズ
+
+- 年休計算ロジック（domain）: マスタ定数・第一週判定・区分判定を外部依存なしの純粋関数/モジュールとして実装。
+- UI（htmx 一覧・登録フォーム）: FastAPI + htmx、Pydantic 入力検証。
+- 将来: `paid_holidays_log` と期間途中の勤務形態変更（本フェーズでは設計のみ）。
