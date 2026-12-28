@@ -18,14 +18,20 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
 ## 2. DB 接続設定（`app/config.py`）
 
 - 接続情報は **`.env`（手動用意・git 管理外）** から読み込む。実値をリポジトリへコミットしない。
-- pydantic-settings の `Settings`（`env_file=".env", extra="ignore"`）で管理。環境変数は
-  大文字小文字を区別せずマッチするため `.env` の `DB_USER` 等がフィールドへ入る。
-- 接続 URI（`.format` のプレースホルダ形式。ユーザー指定どおり）:
+- pydantic-settings の `Settings`（`env_file=PROJECT_ROOT / ".env"`、`extra="ignore"`）で管理。
+  環境変数は大文字小文字を区別せずマッチするため `.env` の `DB_USER` 等がフィールドへ入る。
+- `.env` の解決基準は **プロジェクトルート**（`app/` の親ディレクトリ、`Path(__file__).resolve().parent.parent`）。
+  ワーキングディレクトリに依存しないため、サブディレクトリや外部から pytest / alembic を起動しても
+  正しい `.env` が読まれる（pr-4-review P2-2）。
+- 接続 URI は **文字列フォーマットでなく、SQLAlchemy の `sqlalchemy.engine.URL.create` で
+  コンポーネント単位に組み立て** `render_as_string(hide_password=False)` で描画する。書式は以下と等価:
 
-  `mysql+pymysql://{user}:{password}@{host}:{port}/{name}?charset=utf8`
+  `mysql+pymysql://<user>:<password>@<host>:<port>/<name>?charset=utf8`
 
   - 各値は `.env`（または環境変数）の `DB_USER` / `DB_PASSWORD` / `DB_HOST` / `DB_PORT` / `DB_NAME` から供給。
     デフォルト: `root` / `127.0.0.1` / `3306` / `holidays_acquisition`。
+  - パスワードに URL 予約文字（`@` `#` `?` `/` `:` 等）や `%` を含んでも、`URL.create` が成分単位で
+    エンコードするため host / database が誤認されない（pr-4-review P1-1）。
   - `DB_PASSWORD` は必須。未設定・空文字のまま `Settings()` を生成すると
     pydantic の `ValidationError` で起動が止まる（root / 空パスワードでの誤接続を防ぐ
     fail-fast）。判定は `.env` の有無ではなく値で行うため、環境変数のみの運用
@@ -79,6 +85,9 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
   `config.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_uri)` で
   `.ini` のプレースホルダを上書き（`.ini` の `sqlalchemy.url` はそのまま残す）。
   `from app.models import Base` を import して autogenerate を可能にする。
+  - ConfigParser は `%` を補間エスケープとして解釈するため、`set_main_option` に渡す前に
+    URI 内の `%` を `%%` に置換する（`get_main_option` 取得時に元の `%` に戻る）。これにより
+    パスワードに `%` を含んでも Alembic が起動不能にならない（pr-4-review P1-1）。
 - 初期マイグレーション: `alembic/versions/a5496a172f55_create_staff_info_and_contract_type_log.py`
   - `upgrade()`: `staff_info` → `contract_type_log` の順に `op.create_table`。FK は
     `sa.ForeignKey("staff_info.staff_id")`、`nullable=False`。
@@ -128,6 +137,15 @@ tests/
   「事業テーブル = 2 つ」判定はこれを含めない。
 
 単体テスト（実DB 不要）: `pytest -q` → 5 passed（config 2 + models 3）。
+
+### 往復の再検証（pr-4-review P2-1 対応時、2026-12-28）
+
+レビュー時点（2026-12-25）で「未検証」だった upgrade / downgrade 往復と採番状態を、
+P2-1 対応時に実 MySQL で corder が再検証した（実測結果）:
+
+- `alembic upgrade head` → `alembic downgrade -1` → `alembic upgrade head` の往復が成功。
+- `information_schema.columns` を確認し、`staff_info.staff_id` の `EXTRA` が空（AUTO_INCREMENT 無し）、
+  自動採番は `contract_type_log.id` のみ（`auto_increment`）であることを確認。
 
 ### 再実行手順（検証の再現）
 ```bash
