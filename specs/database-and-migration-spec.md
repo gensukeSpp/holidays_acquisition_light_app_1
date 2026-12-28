@@ -57,7 +57,7 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
 ### `staff_info`
 | カラム | 型 | 制約 |
 | :--- | :--- | :--- |
-| `staff_id` | Integer | PK |
+| `staff_id` | Integer | PK（自動採番しない。利用者が入力する業務 ID。pr-4-review P2-1） |
 | `start_day` | Date | NOT NULL |
 
 ### `contract_type_log`
@@ -84,6 +84,12 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
     `sa.ForeignKey("staff_info.staff_id")`、`nullable=False`。
   - `downgrade()`: 逆順で `op.drop_table("contract_type_log")` → `op.drop_table("staff_info")`。
   - 初期リビジョンのため `down_revision = None`。
+- 後続リビジョン: `alembic/versions/eb7ea86ea7ef_alter_staff_info_staff_id_no_.py`
+  - `staff_info.staff_id` の AUTO_INCREMENT を解除する（pr-4-review P2-1。staff_id は
+    利用者が入力する業務 ID のため DB では採番しない）。
+  - MySQL では FK 先列の属性変更が `contract_type_log` の FK 制約と衝突するため
+    （err 1833）、migration 内で FK を一旦外し、ALTER 後に同じ名前で再作成する。
+  - head: `eb7ea86ea7ef`。
 
 ## 6. ファイル構成
 
@@ -128,7 +134,7 @@ tests/
 cd /home/nabu_dvl/workspace/acquisition_holidays/normal
 .venv/bin/python -m pytest -q                  # 単体テスト
 .venv/bin/python -m alembic upgrade head       # 適用（実DB が必要）
-.venv/bin/python -m alembic current            # a5496a172f55 (head)
+.venv/bin/python -m alembic current            # eb7ea86ea7ef (head)
 .venv/bin/python -m alembic downgrade base     # 破棄
 .venv/bin/python -m alembic upgrade head       # 再作成
 ```
