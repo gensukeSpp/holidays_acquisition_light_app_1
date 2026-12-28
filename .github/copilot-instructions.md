@@ -1,42 +1,105 @@
 # Copilot Instructions
 
-## Build and test
+## Project state
 
-- Use Python 3.13 and activate the repository virtual environment before running project commands:
+This repository is a Python 3.13 FastAPI/SQLAlchemy project for calculating paid-holiday acquisitions. The implementation is still in an early phase: `app/main.py` exposes only `/health`, while `app/models.py` defines the initial staff and contract schema.
 
-  ```bash
-  cd /home/nabu_dvl/workspace/acquisition_holidays/normal
-  source .venv/bin/activate
-  ```
+- Read `requirements.md` for product behavior and `holidays_acquisition_table.md` for the acquisition master table.
+- Treat `AGENTS.md` as repository policy in addition to these instructions.
+- The htmx UI described in `requirements.md` is not implemented yet.
+- `app/app.past/` is legacy reference material only. Do not import or port it into the implementation or tests.
 
-- Add dependencies with `uv add <package>` or `uv add --dev <package>`; the repository tracks dependencies in `pyproject.toml` and `uv.lock`.
-- Run the FastAPI app with `uv run uvicorn app.main:app --reload`.
-- Run the full pytest suite with `pytest`.
-- Run one test file with `pytest tests/test_config.py -q` or `pytest tests/test_models_def.py -q`.
-- Run one test function with `pytest tests/test_config.py::test_uri_matches_required_format -q`.
-- Run Ruff with `ruff check .` and `ruff format --check .`.
-- Apply migrations with `alembic upgrade head`; migration files belong in `alembic/versions/`.
-- If activation leaves `python` outside `.venv/bin/python`, run `.venv/bin/python -m pytest` or recreate the environment with `uv venv --python 3.13`.
+## Build, test, and lint
+
+Run commands from the repository root:
+
+```bash
+source .venv/bin/activate
+python --version
+```
+
+Dependency changes:
+
+```bash
+uv add <package>
+uv add --dev <package>
+```
+
+Application:
+
+```bash
+uv run uvicorn app.main:app --reload
+```
+
+Tests:
+
+```bash
+python -m pytest
+python -m pytest tests/test_config.py -q
+python -m pytest tests/test_models_def.py -q
+python -m pytest tests/test_config.py::test_uri_matches_required_format -q
+```
+
+If a bare `pytest` invocation cannot import `app`, use `python -m pytest` or `.venv/bin/python -m pytest`.
+
+Lint and format checks:
+
+```bash
+ruff check .
+ruff format --check .
+```
+
+Database setup and migrations:
+
+```bash
+cp .env.example .env
+# Set DB_PASSWORD and any environment-specific values.
+alembic upgrade head
+alembic revision --autogenerate -m "<description>"
+```
+
+Migration files belong in `alembic/versions/`. Alembic obtains the database URL from `app.config.settings`, not the placeholder in `alembic.ini`.
 
 ## Architecture
 
-- `app/main.py` creates the FastAPI application. It currently exposes a health endpoint; the htmx UI is a future phase.
-- `app/config.py` defines Pydantic Settings and builds the MySQL SQLAlchemy URI from `.env` or environment variables.
-- `app/database.py` defines the SQLAlchemy engine, `SessionLocal`, and declarative `Base`.
-- `app/models.py` contains the only two persistent models: `StaffInfo` and `ContractTypeLog`.
-- `app/schemas.py` is reserved for Pydantic request/response schemas and is intentionally empty until the web phase.
-- `alembic/` contains the migration environment and the initial staff and contract migration.
-- `tests/` currently tests settings and SQLAlchemy model definitions.
-- `requirements.md` defines the product behavior and UI scope. `holidays_acquisition_table.md` is the acquisition-table source of truth.
+- `app/main.py` constructs the FastAPI application and is the current web entry point.
+- `app/config.py` loads Pydantic Settings from `.env` or environment variables. Database passwords are required and SQLAlchemy URIs are built through `SQLAlchemy.URL` to preserve reserved characters.
+- `app/database.py` owns the SQLAlchemy engine, `SessionLocal`, and declarative `Base`.
+- `app/models.py` owns the only two persistence models:
+  - `StaffInfo`: business-provided `staff_id` primary key plus `start_day`
+  - `ContractTypeLog`: contract history with `staff_id`, string `contract_type`, and `changed_day`
+- `app/schemas.py` is reserved for Pydantic request/response schemas and remains empty until the web phase.
+- `alembic/env.py` imports models for autogeneration and replaces the placeholder database URL with `settings.sqlalchemy_database_uri`.
+- `tests/` currently covers settings/URI behavior and SQLAlchemy DDL definitions.
+- `requirements.md`, `holidays_acquisition_table.md`, and `AGENTS.md` are source documents for domain behavior.
 
-## Repository-specific conventions
+Future implementation should follow separate layers: pure `domain/` calculation code, SQLAlchemy `models`/repository code, and FastAPI/htmx web code.
 
-- Keep paid-holiday calculation logic separate from FastAPI and database code.
-- Accept the calculation reference date as a `today` parameter rather than calling `date.today()` inside domain logic.
-- The only persistence tables are `staff_info` and `contract_type_log`. Do not add `paid_holidays_log` or legacy DB models in this phase.
-- Store `contract_type` as strings such as `8h` in `contract_type_log`; convert it to numeric working hours in calculation code.
-- Keep future period and contract-history inputs in calculation APIs so rollover and contract changes can be added later without changing persistence scope.
-- Do not import, copy, refactor, or test `app/app.past/`; it is legacy reference material only.
-- Do not use `../年休付与一覧.png` in implementation or tests. Use `holidays_acquisition_table.md` and verify that constants match every master-table cell.
-- Keep acquisition category classification (A-E/F) separate from acquisition-day lookup by years of service.
-- Preserve the 4/1 and 10/1 award dates and the repository's first-week boundary rules in domain tests.
+## Domain and database conventions
+
+- Keep paid-holiday calculation logic outside FastAPI and database code.
+- Inject the reference date into domain functions as `today`; do not call `date.today()` inside calculation logic.
+- Keep future period and contract-history inputs in calculation APIs. Rollover and contract changes are out of scope for persistence in this phase.
+- Store contract types as strings such as `"8h"` in `contract_type_log`; convert to numeric hours only in calculation code.
+- Do not add `paid_holidays_log`, usage/balance models, or legacy database models.
+- The initial `ContractTypeLog.changed_day` is `StaffInfo.start_day`.
+- Award dates are fixed to April 1 and October 1.
+- Employment-month mapping: October through March maps to April awards; April through September maps to October awards.
+- Define and test one first-week rule; do not mix the legacy Sunday-based week-number and weekday cutoff implementations.
+- Keep category classification (A-E/F) separate from acquisition-day lookup by years of service.
+- Derive the acquisition category and day table from `holidays_acquisition_table.md`; do not read or OCR `../年休付与一覧.png`.
+- For under-six-month conversion, make rounding and the zero-month case explicit in tests.
+- Do not implement rollover, used-holiday, or remaining-balance calculations.
+
+## Domain test coverage
+
+New paid-holiday logic should include focused pytest coverage for:
+
+- Every A-E master-table cell across 0.6 through 6.6 years of service.
+- Category boundaries: 47/48, 72/73, 120/121, 168/169, and 216/217.
+- March/September award-month transitions and first/second-week boundaries.
+- First-week and Sunday-weekedge behavior.
+- Under-six-month annualized workday conversion, rounding boundaries, 1-5 month cases, and month-zero handling.
+- 1/2/3/4-month initial-award boundaries.
+- Fixed-date valid-period lists for April and October award cohorts.
+- Separation of category classification from years-of-service day lookup.
