@@ -25,7 +25,11 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
   `mysql+pymysql://{user}:{password}@{host}:{port}/{name}?charset=utf8`
 
   - 各値は `.env`（または環境変数）の `DB_USER` / `DB_PASSWORD` / `DB_HOST` / `DB_PORT` / `DB_NAME` から供給。
-    デフォルト: `root` / 空 / `127.0.0.1` / `3306` / `holidays_acquisition`。
+    デフォルト: `root` / `127.0.0.1` / `3306` / `holidays_acquisition`。
+  - `DB_PASSWORD` は必須。未設定・空文字のまま `Settings()` を生成すると
+    pydantic の `ValidationError` で起動が止まる（root / 空パスワードでの誤接続を防ぐ
+    fail-fast）。判定は `.env` の有無ではなく値で行うため、環境変数のみの運用
+    （`.env` 無しの CI・コンテナ等）も許容する。
 - `.env` の推奨内容（ルート直下 `.env.example` の実値なし版をコピー）:
 
   ```
