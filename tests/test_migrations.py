@@ -107,15 +107,49 @@ def _run_alembic(*args):
     return result.stdout
 
 
-def test_offline_ddl_contains_both_tables_and_fk(monkeypatch):
-    monkeypatch.setenv("DB_PASSWORD", os.environ.get("DB_PASSWORD", "test-password"))
-
+def _generate_offline_ddl(command_name: str, revision: str) -> str:
+    """alembic をオフライン（--sql）実行し、stdout に出力された生成SQLを返す。"""
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     output = io.StringIO()
-
     with redirect_stdout(output):
-        command.upgrade(config, "head", sql=True)
-    ddl = output.getvalue()
+        getattr(command, command_name)(config, revision, sql=True)
+    return output.getvalue()
+
+
+def _offline_sql_statements(ddl: str) -> list[str]:
+    """alembic のオフライン生成SQLを文単位に分割する。
+
+    オフライン出力は各文が ``;`` で終わり、進行状況（``-- Running upgrade ...``）
+    が ``--`` 行コメントで挿入される。コメント・空行を除き、文末の ``;`` を
+    境に分割する。
+    """
+    statements: list[str] = []
+    current: list[str] = []
+    for line in ddl.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        current.append(line)
+        if stripped.endswith(";"):
+            statements.append("\n".join(current))
+            current = []
+    assert not current, "unterminated statement in offline SQL"
+    return [statement.removesuffix(";") for statement in statements]
+
+
+def _drop_all_tables(engine) -> None:
+    """統合テスト用にテスト DB の全テーブルを削除する（alembic_version 含む）。"""
+    with engine.begin() as connection:
+        connection.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+        table_names = inspect(connection).get_table_names()
+        for table_name in table_names:
+            connection.execute(text(f"DROP TABLE `{table_name}`"))
+        connection.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+
+
+def test_offline_ddl_contains_both_tables_and_fk(monkeypatch):
+    monkeypatch.setenv("DB_PASSWORD", os.environ.get("DB_PASSWORD", "test-password"))
+    ddl = _generate_offline_ddl("upgrade", "head")
 
     assert "CREATE TABLE staff_info" in ddl
     assert "CREATE TABLE contract_type_log" in ddl
@@ -124,6 +158,48 @@ def test_offline_ddl_contains_both_tables_and_fk(monkeypatch):
     assert "contract_type" in ddl
     assert "VARCHAR(5)" in ddl
     assert "REFERENCES staff_info (staff_id)" in ddl
+    assert "CONSTRAINT fk_contract_type_log_staff_id FOREIGN KEY" in ddl
+
+
+def test_offline_ddl_drops_and_recreates_fk_around_staff_info_alter(monkeypatch):
+    """P2(pr-6-review) 回帰: オフライン生成SQLにも FK の drop/create を出力する。
+
+    オフライン生成では DB に接続できず FK 名を照会できないため FK 操作を省略
+    していた。その生成SQLを MySQL に適用すると、初期リビジョンで作成済みの FK が
+    残ったまま staff_info.staff_id を ALTER することになり（err 1833）、失敗し得た。
+    初期リビジョンで FK 名を明示し、オフラインでも既知名で drop/create を出力する。
+    """
+    monkeypatch.setenv("DB_PASSWORD", os.environ.get("DB_PASSWORD", "test-password"))
+
+    upgrade_ddl = _generate_offline_ddl("upgrade", "head")
+    drop_pos = upgrade_ddl.index(
+        "ALTER TABLE contract_type_log "
+        "DROP FOREIGN KEY fk_contract_type_log_staff_id"
+    )
+    alter_pos = upgrade_ddl.index(
+        "ALTER TABLE staff_info MODIFY staff_id INTEGER NOT NULL"
+    )
+    recreate_pos = upgrade_ddl.index(
+        "ALTER TABLE contract_type_log ADD CONSTRAINT "
+        "fk_contract_type_log_staff_id FOREIGN KEY(staff_id) "
+        "REFERENCES staff_info (staff_id)"
+    )
+    assert drop_pos < alter_pos < recreate_pos
+
+    downgrade_ddl = _generate_offline_ddl("downgrade", "head:base")
+    drop_pos = downgrade_ddl.index(
+        "ALTER TABLE contract_type_log "
+        "DROP FOREIGN KEY fk_contract_type_log_staff_id"
+    )
+    alter_pos = downgrade_ddl.index(
+        "ALTER TABLE staff_info MODIFY staff_id INTEGER NOT NULL AUTO_INCREMENT"
+    )
+    recreate_pos = downgrade_ddl.index(
+        "ALTER TABLE contract_type_log ADD CONSTRAINT "
+        "fk_contract_type_log_staff_id FOREIGN KEY(staff_id) "
+        "REFERENCES staff_info (staff_id)"
+    )
+    assert drop_pos < alter_pos < recreate_pos
 
 
 def test_integration_guard_rejects_same_db_name_from_env(monkeypatch):
@@ -291,4 +367,71 @@ def test_database_constraints():
             text("DELETE FROM staff_info WHERE staff_id IN (900001, 900002)")
         )
 
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_offline_sql_applies_to_mysql():
+    """P2(pr-6-review) 回帰: オフライン生成SQL（base→head）全体が MySQL に適用できること。
+
+    オフライン生成SQLは文字列の確認のみで適用可能性を検証していなかった。生成SQLを
+    文単位で MySQL へ実行し、テーブル作成・FK（明示名での再作成）・AUTO_INCREMENT 解除・
+    FK 制約の動作まで確認する。テスト DB を空にしてから適用する（生成SQLは base から
+    の一括適用を前提とするため）。
+    """
+    engine = _require_mysql_integration()
+    _drop_all_tables(engine)
+
+    ddl = _run_alembic("upgrade", "head", "--sql")
+    statements = _offline_sql_statements(ddl)
+    assert statements, "offline SQL must contain statements"
+
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+
+    with engine.connect() as connection:
+        inspector = inspect(connection)
+        assert set(inspector.get_table_names()) == {
+            "alembic_version",
+            "staff_info",
+            "contract_type_log",
+        }
+
+        # FK が明示名で作成・再作成されている
+        fks = inspector.get_foreign_keys("contract_type_log")
+        assert len(fks) == 1
+        assert fks[0]["name"].lower() == "fk_contract_type_log_staff_id"
+        assert fks[0]["referred_table"] == "staff_info"
+        assert fks[0]["constrained_columns"] == ["staff_id"]
+
+        # staff_id から AUTO_INCREMENT が外れている
+        staff_id_extra = connection.execute(
+            text(
+                "SELECT EXTRA FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'staff_info' AND COLUMN_NAME = 'staff_id'"
+            )
+        ).scalar()
+        assert staff_id_extra is not None
+        assert "auto_increment" not in staff_id_extra
+
+    # FK 制約が実際に機能する
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO staff_info (staff_id, start_day) "
+                "VALUES (900100, '2026-01-01')"
+            )
+        )
+        with pytest.raises(SQLAlchemyError), connection.begin_nested():
+            connection.execute(
+                text(
+                    "INSERT INTO contract_type_log "
+                    "(staff_id, contract_type, changed_day) "
+                    "VALUES (999999, '8h', '2026-01-01')"
+                )
+            )
+
+    _drop_all_tables(engine)
     engine.dispose()

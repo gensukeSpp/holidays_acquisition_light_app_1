@@ -90,7 +90,10 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
     パスワードに `%` を含んでも Alembic が起動不能にならない（pr-4-review P1-1）。
 - 初期マイグレーション: `alembic/versions/a5496a172f55_create_staff_info_and_contract_type_log.py`
   - `upgrade()`: `staff_info` → `contract_type_log` の順に `op.create_table`。FK は
-    `sa.ForeignKey("staff_info.staff_id")`、`nullable=False`。
+    `sa.ForeignKey("staff_info.staff_id", name="fk_contract_type_log_staff_id")` と
+    **FK 名を明示**する。`nullable=False`。
+    MySQL の自動名（`<table>_ibfk_<n>`）ではオフライン生成（--sql）時に FK を特定して
+    drop/create できないため、名前を固定する（pr-6-review P2）。
   - `downgrade()`: 逆順で `op.drop_table("contract_type_log")` → `op.drop_table("staff_info")`。
   - 初期リビジョンのため `down_revision = None`。
 - 後続リビジョン: `alembic/versions/eb7ea86ea7ef_alter_staff_info_staff_id_no_.py`
@@ -98,6 +101,13 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
     利用者が入力する業務 ID のため DB では採番しない）。
   - MySQL では FK 先列の属性変更が `contract_type_log` の FK 制約と衝突するため
     （err 1833）、migration 内で FK を一旦外し、ALTER 後に同じ名前で再作成する。
+  - FK 名の解決（pr-6-review P2）: オンライン実行時は `information_schema` で実際の
+    FK 名を照会する。オフライン生成（--sql）では DB に接続せず照会できないため、
+    初期リビジョンで明示付与した `fk_contract_type_log_staff_id` を使い、オフラインSQLにも
+    FK の drop → `staff_info.staff_id` の ALTER → FK の再作成をこの順で出力する
+    （生成SQLをそのまま MySQL へ適用可能。回帰テスト:
+    `test_offline_ddl_drops_and_recreates_fk_around_staff_info_alter` /
+    `test_offline_sql_applies_to_mysql`）。
   - head: `eb7ea86ea7ef`。
 
 ## 6. ファイル構成
