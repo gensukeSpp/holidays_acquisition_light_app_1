@@ -18,6 +18,8 @@ source .venv/bin/activate
 python --version
 ```
 
+The repository uses Python 3.13 and `uv` for dependency and environment management.
+
 Dependency changes:
 
 ```bash
@@ -41,6 +43,17 @@ python -m pytest tests/test_config.py::test_uri_matches_required_format -q
 ```
 
 If a bare `pytest` invocation cannot import `app`, use `python -m pytest` or `.venv/bin/python -m pytest`.
+
+MySQL integration tests are opt-in and skip by default:
+
+```bash
+RUN_MYSQL_INTEGRATION=1 TEST_DB_NAME=<test-db> DB_PASSWORD=<password> \
+  python -m pytest tests/test_migrations.py -q
+```
+
+The integration suite expects `DB_USER`, `DB_HOST`, and `DB_PORT` to be set when not using their defaults (`root`, `127.0.0.1`, `3306`).
+
+`TEST_DB_NAME` must differ from `DB_NAME` (including the value resolved from `.env`). The suite fails fast when they match because the round-trip test runs `alembic downgrade base`, which drops tables in the target database.
 
 Lint and format checks:
 
