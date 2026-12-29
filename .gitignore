@@ -9,7 +9,7 @@ wheels/
 # Virtual environments
 .venv
 
-.serena
+.serena/
 logs/
 .python-version
 uv.lock
@@ -21,3 +21,4 @@ holidays_acquisition_table.md
 # Local environment variables (manual, never commit)
 .env
 *.env
+

@@ -10,7 +10,10 @@ from app.database import Base
 class StaffInfo(Base):
     __tablename__ = "staff_info"
 
-    staff_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # staff_id は利用者が入力する業務 ID（requirements.md §5）。DB 側では採番しない。
+    staff_id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=False
+    )
     start_day: Mapped[date] = mapped_column(Date, nullable=False)
 
 
