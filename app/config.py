@@ -1,5 +1,6 @@
 """DB 接続設定。接続情報は .env（手動用意・git 管理外）から読み込む。"""
 
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import model_validator
@@ -53,4 +54,12 @@ class Settings(BaseSettings):
         ).render_as_string(hide_password=False)
 
 
-settings = Settings()
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """設定を遅延生成して返す。
+
+    pr-4-review P3-1: import 時に Settings() を実行しない。
+    import app.config だけでは .env の読み込みが起きないため、
+    テスト側で設定を差し替えやすい。
+    """
+    return Settings()

@@ -5,7 +5,7 @@ from sqlalchemy import pool
 
 from alembic import context
 
-from app.config import settings
+from app.config import get_settings
 from app.models import Base  # noqa: F401  (autogenerate 用に import を残す)
 
 # this is the Alembic Config object, which provides
@@ -15,8 +15,9 @@ config = context.config
 # 本 app の DB 設定（.env / pydantic-settings）で .ini のプレースホルダを上書きする。
 # P1-1: ConfigParser は % を補間エスケープとして解釈するため、リテラル % を %% に
 # 置き換えてから渡す（get_main_option 取得時に元の % に戻る）。
+# P3-1: get_settings() は遅延生成のため、env.py import 時に .env 読み込みが起きない。
 config.set_main_option(
-    "sqlalchemy.url", settings.sqlalchemy_database_uri.replace("%", "%%")
+    "sqlalchemy.url", get_settings().sqlalchemy_database_uri.replace("%", "%%")
 )
 
 # Interpret the config file for Python logging.
@@ -67,9 +68,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()

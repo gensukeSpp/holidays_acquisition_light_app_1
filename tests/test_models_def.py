@@ -1,4 +1,4 @@
-from sqlalchemy import CreateTable
+from sqlalchemy import CreateTable, Date, Integer, String
 from sqlalchemy.dialects import mysql
 
 from app.models import ContractTypeLog, StaffInfo
@@ -18,9 +18,7 @@ def test_contract_type_log_id_is_autoincrement():
     # サロゲートキーは AUTO_INCREMENT のままでよい（回帰防止）。
     # 未指定（None）の場合、Integer PK はコンパイル時に AUTO_INCREMENT と推論される。
     assert ContractTypeLog.__table__.c.id.autoincrement is not False
-    ddl = str(
-        CreateTable(ContractTypeLog.__table__).compile(dialect=mysql.dialect())
-    )
+    ddl = str(CreateTable(ContractTypeLog.__table__).compile(dialect=mysql.dialect()))
     assert "AUTO_INCREMENT" in ddl
 
 
@@ -28,21 +26,30 @@ def test_staff_info_columns_match_requirement():
     assert StaffInfo.__tablename__ == "staff_info"
     c = StaffInfo.__table__.columns["staff_id"]
     assert c.primary_key is True
-    assert c.type.python_type is int
+    # pr-4-review P3-3: python_type でなく SQL 型として検証する。
+    assert isinstance(c.type, Integer)
 
 
 def test_start_day_not_null_date():
     c = StaffInfo.__table__.columns["start_day"]
     assert c.nullable is False
-    assert c.type.python_type.__name__ == "date"
+    assert isinstance(c.type, Date)
 
 
 def test_contract_type_log_columns_and_fk():
     assert ContractTypeLog.__tablename__ == "contract_type_log"
-    assert ContractTypeLog.__table__.columns["id"].primary_key is True
+    id_col = ContractTypeLog.__table__.columns["id"]
+    assert id_col.primary_key is True
+    assert isinstance(id_col.type, Integer)
     c = ContractTypeLog.__table__.columns["staff_id"]
     assert c.nullable is False
-    assert list(c.foreign_keys)[0].target_fullname == "staff_info.staff_id"
+    assert isinstance(c.type, Integer)
+    assert next(iter(c.foreign_keys)).target_fullname == "staff_info.staff_id"
     ct = ContractTypeLog.__table__.columns["contract_type"]
-    assert ct.nullable is False and str(ct.type).startswith("VARCHAR(5)")
-    assert ContractTypeLog.__table__.columns["changed_day"].nullable is False
+    assert ct.nullable is False
+    # pr-4-review P3-3: 文字列比較でなく SQL 型の属性で検証する。
+    assert isinstance(ct.type, String)
+    assert ct.type.length == 5
+    changed_day = ContractTypeLog.__table__.columns["changed_day"]
+    assert changed_day.nullable is False
+    assert isinstance(changed_day.type, Date)

@@ -1,6 +1,4 @@
-import os
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -9,39 +7,31 @@ import app.config
 from app.config import Settings
 
 
-def test_uri_matches_required_format():
+def test_uri_matches_required_format(monkeypatch):
     pw = "secret1234"
-    env = {
-        "DB_USER": "user1",
-        "DB_PASSWORD": pw,
-        "DB_HOST": "host1",
-        "DB_PORT": "4406",
-        "DB_NAME": "holidays_acquisition",
-    }
-    with patch.dict(os.environ, env, clear=False):
-        s = Settings(_env_file=None)
-        expected = (
-            "mysql+pymysql://user1:"
-            + pw
-            + "@host1:4406/holidays_acquisition?charset=utf8"
-        )
-        assert s.sqlalchemy_database_uri == expected
+    for key in ("DB_USER", "DB_PASSWORD", "DB_HOST", "DB_PORT", "DB_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DB_USER", "user1")
+    monkeypatch.setenv("DB_PASSWORD", pw)
+    monkeypatch.setenv("DB_HOST", "host1")
+    monkeypatch.setenv("DB_PORT", "4406")
+    monkeypatch.setenv("DB_NAME", "holidays_acquisition")
+    s = Settings(_env_file=None)
+    expected = (
+        "mysql+pymysql://user1:"
+        + pw
+        + "@host1:4406/holidays_acquisition?charset=utf8"
+    )
+    assert s.sqlalchemy_database_uri == expected
 
 
-def test_default_db_name_is_holidays_acquisition():
-    with patch.dict(
-        os.environ,
-        {
-            "DB_USER": "root",
-            # P3-2: DB_PASSWORD は必須化したため、既定値検証でも実値を入れる
-            "DB_PASSWORD": "local-dev-password",
-            "DB_HOST": "127.0.0.1",
-            "DB_PORT": "3306",
-        },
-        clear=False,
-    ):
-        s = Settings(_env_file=None)
-        assert "holidays_acquisition" in s.sqlalchemy_database_uri
+def test_default_db_name_is_holidays_acquisition(monkeypatch):
+    for key in ("DB_USER", "DB_PASSWORD", "DB_HOST", "DB_PORT", "DB_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DB_PASSWORD", "local-dev-password")
+    s = Settings(_env_file=None)
+    assert s.db_name == "holidays_acquisition"
+    assert "holidays_acquisition" in s.sqlalchemy_database_uri
 
 
 def test_env_file_points_to_project_root():
