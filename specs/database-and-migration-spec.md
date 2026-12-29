@@ -46,14 +46,21 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
   DB_NAME=holidays_acquisition
   ```
 
-- `app/config.py` はモジュールロード時に `settings = Settings()` を生成し、
-  `settings.sqlalchemy_database_uri` プロパティで URI を提供する。
+- `app/config.py` は **遅延生成** とする（pr-4-review P3-1）。モジュールロード時には
+  `Settings()` を実行せず、`@lru_cache(maxsize=1)` を付与した `get_settings()` が
+  初回呼び出し時に生成して以降は同一インスタンスを返す。
+  URI は `get_settings().sqlalchemy_database_uri` プロパティで提供する。
+  import の副作用（`.env` の読み込み）が起きないため、テスト側で設定を差し替えやすい。
 
 ## 3. データベース基底（`app/database.py`）
 
-- `create_engine(settings.sqlalchemy_database_uri, echo=False)` でエンジンを生成。
-- `SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)`。
-- `class Base(DeclarativeBase)` — 全モデルの宣言的基底クラス。
+- `@lru_cache(maxsize=1)` を付与した `get_engine()` が初回呼び出し時に
+  `create_engine(get_settings().sqlalchemy_database_uri, echo=False)` でエンジンを
+  遅延生成する（pr-4-review P3-1。import のみでエンジンは生成されない）。
+- 同様に `@lru_cache(maxsize=1)` を付与した `get_session_local()` が
+  `sessionmaker(bind=get_engine(), autoflush=False, autocommit=False)` を遅延生成する。
+- `class Base(DeclarativeBase)` — 全モデルの宣言的基底クラス（クラス定義のみで
+  生成は伴わない）。
 
 ## 4. モデル（`app/models.py`）
 
@@ -82,7 +89,7 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
 ## 5. Alembic マイグレーション
 
 - `alembic/env.py`: `target_metadata = Base.metadata` とし、
-  `config.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_uri)` で
+  `config.set_main_option("sqlalchemy.url", get_settings().sqlalchemy_database_uri)` で
   `.ini` のプレースホルダを上書き（`.ini` の `sqlalchemy.url` はそのまま残す）。
   `from app.models import Base` を import して autogenerate を可能にする。
   - ConfigParser は `%` を補間エスケープとして解釈するため、`set_main_option` に渡す前に
@@ -114,8 +121,8 @@ SQLAlchemy モデルとして定義し、MySQL への接続設定と Alembic マ
 
 ```
 app/
-├── config.py        # 新規: DB 接続 Settings（.env / pydantic-settings）
-├── database.py      # 編集: engine / SessionLocal / Base
+├── config.py        # 新規: DB 接続 Settings（.env / pydantic-settings、get_settings() で遅延生成）
+├── database.py      # 編集: get_engine() / get_session_local()（遅延生成）/ Base
 ├── models.py        # 編集: staff_info / contract_type_log
 └── ...
 alembic/
